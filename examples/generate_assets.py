@@ -11,8 +11,38 @@ def create_img(path, w, h, color):
     img.save(path)
     print(f"Created {path}")
 
+def big_label(img, xy, text, scale=3):
+    # Default font bahut chhota hota hai, isliye chhota label bana ke bada karte hain.
+    small = Image.new("RGBA", (len(text) * 6 + 4, 14), (0, 0, 0, 170))
+    ImageDraw.Draw(small).text((2, 1), text, fill=(255, 255, 255, 255))
+    big = small.resize((small.width * scale, small.height * scale), Image.NEAREST)
+    img.paste(big, xy, big)
+
+def create_grid_bg(path, w, h):
+    # Test background: grid + coordinates + center ka laal cross.
+    # Isse dikh jata hai ki screen background ke kis hisse pe hai.
+    img = Image.new("RGBA", (w, h), (30, 60, 140, 255))
+    d = ImageDraw.Draw(img)
+    for x in range(0, w + 1, 120):
+        color = (210, 210, 255, 255) if x % 360 == 0 else (70, 100, 180, 255)
+        d.line([(x, 0), (x, h)], fill=color, width=1)
+    for y in range(0, h + 1, 120):
+        color = (210, 210, 255, 255) if y % 360 == 0 else (70, 100, 180, 255)
+        d.line([(0, y), (w, y)], fill=color, width=1)
+    for x in range(0, w, 360):
+        for y in range(0, h, 360):
+            big_label(img, (x + 6, y + 6), f"{x},{y}")
+    cx, cy = w // 2, h // 2
+    d.line([(cx - 50, cy), (cx + 50, cy)], fill=(255, 0, 0, 255), width=4)
+    d.line([(cx, cy - 50), (cx, cy + 50)], fill=(255, 0, 0, 255), width=4)
+    img.save(path)
+    print(f"Created {path}")
+
 # Larger background for camera pan (Video is 200x200, so 400x400 gives room to pan)
 create_img("examples/bg.png", 400, 400, (0, 0, 255, 255)) # Blue
+
+# Wide background (document wala size 2160x1280) 720x1280 aur 1280x720 test ke liye.
+create_grid_bg("examples/bg_wide.png", 2160, 1280)
 
 # ==========================
 # 1. OGGY (Red/Yellow Theme)
