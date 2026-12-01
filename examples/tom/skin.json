@@ -1,25 +1,380 @@
 {
   "skin": "tom",
+  "version": "1.0",
   "base_height": 400,
+  "palette": {
+    "primary": "#64748b",
+    "secondary": "#cbd5e1",
+    "accent": "#e2e8f0",
+    "dark": "#475569",
+    "stroke": "#0f172a",
+    "eyes": "#fef08a",
+    "mouth": "#f43f5e"
+  },
   "parts": {
-    "body": { "asset": "tom/body", "pivot": { "x": 20, "y": 30 }, "z": 3 },
-    "p9":  { "asset": "tom/part_9", "pivot": { "x": 15, "y": 15 }, "z": 4, 
-             "parent": "body", "attach": { "x": 20, "y": 0 } },
-    "p10": { "asset": "tom/part_10", "pivot": { "x": 7.5, "y": 7.5 }, "z": 2, 
-             "parent": "body", "attach": { "x": 35, "y": 10 } },
-    "p6":  { "asset": "tom/part_6", "pivot": { "x": 5, "y": 0 }, "z": 1, 
-             "parent": "p10", "attach": { "x": 7.5, "y": 15 } },
-    "p8":  { "asset": "tom/part_8", "pivot": { "x": 7.5, "y": 7.5 }, "z": 2, 
-             "parent": "body", "attach": { "x": 5, "y": 10 } },
-    "p5":  { "asset": "tom/part_5", "pivot": { "x": 5, "y": 0 }, "z": 1, 
-             "parent": "p8", "attach": { "x": 7.5, "y": 15 } },
-    "p3":  { "asset": "tom/part_3", "pivot": { "x": 6, "y": 0 }, "z": 1, 
-             "parent": "body", "attach": { "x": 30, "y": 60 } },
-    "p4":  { "asset": "tom/part_4", "pivot": { "x": 6, "y": 0 }, "z": 1, 
-             "parent": "body", "attach": { "x": 10, "y": 60 } },
-    "face_eyes":  { "asset": "FACE_EYES", "pivot": { "x": 5, "y": 5 }, "z": 5, 
-                    "parent": "p9", "attach": { "x": 15, "y": 10 } },
-    "face_mouth": { "asset": "FACE_MOUTH", "pivot": { "x": 5, "y": 5 }, "z": 6, 
-                    "parent": "p9", "attach": { "x": 15, "y": 20 } }
+    "body": {
+      "asset": "tom/body",
+      "pivot": {
+        "x": 20,
+        "y": 30
+      },
+      "z": 3,
+      "design": {
+        "shape": "rounded_rect",
+        "size": {
+          "w": 40,
+          "h": 60
+        },
+        "radius": 14,
+        "color": "#64748b",
+        "stroke": "#0f172a",
+        "inner_patch": {
+          "shape": "rounded_rect",
+          "x": 9,
+          "y": 14,
+          "w": 22,
+          "h": 36,
+          "radius": 10,
+          "color": "#e2e8f0"
+        }
+      }
+    },
+    "p9": {
+      "asset": "tom/part_9",
+      "pivot": {
+        "x": 15,
+        "y": 15
+      },
+      "z": 4,
+      "parent": "body",
+      "attach": {
+        "x": 20,
+        "y": 0
+      },
+      "design": {
+        "shape": "rounded_rect",
+        "size": {
+          "w": 30,
+          "h": 30
+        },
+        "radius": 13,
+        "color": "#64748b",
+        "stroke": "#0f172a",
+        "ears": [
+          {
+            "points": [
+              [
+                4,
+                6
+              ],
+              [
+                1,
+                -9
+              ],
+              [
+                12,
+                2
+              ]
+            ],
+            "color": "#64748b"
+          },
+          {
+            "points": [
+              [
+                26,
+                6
+              ],
+              [
+                29,
+                -9
+              ],
+              [
+                18,
+                2
+              ]
+            ],
+            "color": "#64748b"
+          }
+        ]
+      }
+    },
+    "p10": {
+      "asset": "tom/part_10",
+      "pivot": {
+        "x": 7.5,
+        "y": 7.5
+      },
+      "z": 2,
+      "parent": "body",
+      "attach": {
+        "x": 35,
+        "y": 10
+      },
+      "design": {
+        "shape": "rounded_rect",
+        "size": {
+          "w": 15,
+          "h": 18
+        },
+        "radius": 7,
+        "color": "#64748b",
+        "stroke": "#0f172a"
+      }
+    },
+    "p6": {
+      "asset": "tom/part_6",
+      "pivot": {
+        "x": 5,
+        "y": 0
+      },
+      "z": 1,
+      "parent": "p10",
+      "attach": {
+        "x": 7.5,
+        "y": 15
+      },
+      "design": {
+        "shape": "rounded_rect",
+        "size": {
+          "w": 10,
+          "h": 16
+        },
+        "radius": 5,
+        "color": "#cbd5e1",
+        "stroke": "#0f172a",
+        "end_cap": {
+          "type": "circle",
+          "x": 5,
+          "y": 17,
+          "r": 4.5,
+          "color": "#cbd5e1"
+        }
+      }
+    },
+    "p8": {
+      "asset": "tom/part_8",
+      "pivot": {
+        "x": 7.5,
+        "y": 7.5
+      },
+      "z": 2,
+      "parent": "body",
+      "attach": {
+        "x": 5,
+        "y": 10
+      },
+      "design": {
+        "shape": "rounded_rect",
+        "size": {
+          "w": 15,
+          "h": 18
+        },
+        "radius": 7,
+        "color": "#64748b",
+        "stroke": "#0f172a"
+      }
+    },
+    "p5": {
+      "asset": "tom/part_5",
+      "pivot": {
+        "x": 5,
+        "y": 0
+      },
+      "z": 1,
+      "parent": "p8",
+      "attach": {
+        "x": 7.5,
+        "y": 15
+      },
+      "design": {
+        "shape": "rounded_rect",
+        "size": {
+          "w": 10,
+          "h": 16
+        },
+        "radius": 5,
+        "color": "#cbd5e1",
+        "stroke": "#0f172a",
+        "end_cap": {
+          "type": "circle",
+          "x": 5,
+          "y": 17,
+          "r": 4.5,
+          "color": "#cbd5e1"
+        }
+      }
+    },
+    "p3": {
+      "asset": "tom/part_3",
+      "pivot": {
+        "x": 6,
+        "y": 0
+      },
+      "z": 1,
+      "parent": "body",
+      "attach": {
+        "x": 30,
+        "y": 60
+      },
+      "design": {
+        "shape": "rounded_rect",
+        "size": {
+          "w": 12,
+          "h": 22
+        },
+        "radius": 5,
+        "color": "#475569",
+        "stroke": "#0f172a",
+        "foot": {
+          "x": -2,
+          "y": 19,
+          "w": 16,
+          "h": 6,
+          "radius": 3,
+          "color": "#475569"
+        }
+      }
+    },
+    "p4": {
+      "asset": "tom/part_4",
+      "pivot": {
+        "x": 6,
+        "y": 0
+      },
+      "z": 1,
+      "parent": "body",
+      "attach": {
+        "x": 10,
+        "y": 60
+      },
+      "design": {
+        "shape": "rounded_rect",
+        "size": {
+          "w": 12,
+          "h": 22
+        },
+        "radius": 5,
+        "color": "#475569",
+        "stroke": "#0f172a",
+        "foot": {
+          "x": -2,
+          "y": 19,
+          "w": 16,
+          "h": 6,
+          "radius": 3,
+          "color": "#475569"
+        }
+      }
+    },
+    "face_eyes": {
+      "asset": "FACE_EYES",
+      "pivot": {
+        "x": 5,
+        "y": 5
+      },
+      "z": 5,
+      "parent": "p9",
+      "attach": {
+        "x": 15,
+        "y": 10
+      },
+      "design": {
+        "shape": "eyes",
+        "left": {
+          "x": 1,
+          "y": 5,
+          "r": 2.8
+        },
+        "right": {
+          "x": 9,
+          "y": 5,
+          "r": 2.8
+        },
+        "color": "#fef08a",
+        "pupil_color": "#0f172a"
+      }
+    },
+    "face_mouth": {
+      "asset": "FACE_MOUTH",
+      "pivot": {
+        "x": 5,
+        "y": 5
+      },
+      "z": 6,
+      "parent": "p9",
+      "attach": {
+        "x": 15,
+        "y": 20
+      },
+      "design": {
+        "shape": "mouth_arc",
+        "x": 5,
+        "y": 4,
+        "r": 4,
+        "color": "#f43f5e"
+      }
+    }
+  },
+  "expressions": {
+    "happy": {
+      "eye_radius": 2.8,
+      "mouth_style": "smile"
+    },
+    "surprised": {
+      "eye_radius": 3.5,
+      "mouth_style": "open_circle"
+    },
+    "angry": {
+      "eye_radius": 2.8,
+      "brows": "angled",
+      "mouth_style": "frown"
+    },
+    "wink": {
+      "left_eye": "open",
+      "right_eye": "closed_line",
+      "mouth_style": "smile"
+    }
+  },
+  "poses": {
+    "idle": {
+      "body": 0,
+      "p9": 0,
+      "p10": -28,
+      "p6": -10,
+      "p8": 28,
+      "p5": 10,
+      "p3": 0,
+      "p4": 0
+    },
+    "wave": {
+      "body": -4,
+      "p9": 8,
+      "p10": -120,
+      "p6": -35,
+      "p8": 15,
+      "p5": 10,
+      "p3": -5,
+      "p4": 5
+    },
+    "walk": {
+      "body": 5,
+      "p9": -5,
+      "p10": 35,
+      "p6": -25,
+      "p8": -35,
+      "p5": -15,
+      "p3": -30,
+      "p4": 28
+    },
+    "hero": {
+      "body": 0,
+      "p9": -6,
+      "p10": -45,
+      "p6": -65,
+      "p8": 45,
+      "p5": 65,
+      "p3": -12,
+      "p4": 12
+    }
   }
 }
