@@ -5,6 +5,7 @@ import os
 os.makedirs("examples/oggy", exist_ok=True)
 os.makedirs("examples/jerry", exist_ok=True)
 os.makedirs("examples/tom", exist_ok=True)
+os.makedirs("examples/augie", exist_ok=True)
 
 def create_img(path, w, h, color):
     img = Image.new("RGBA", (w, h), color)
@@ -12,15 +13,12 @@ def create_img(path, w, h, color):
     print(f"Created {path}")
 
 def big_label(img, xy, text, scale=3):
-    # Default font bahut chhota hota hai, isliye chhota label bana ke bada karte hain.
     small = Image.new("RGBA", (len(text) * 6 + 4, 14), (0, 0, 0, 170))
     ImageDraw.Draw(small).text((2, 1), text, fill=(255, 255, 255, 255))
     big = small.resize((small.width * scale, small.height * scale), Image.NEAREST)
     img.paste(big, xy, big)
 
 def create_grid_bg(path, w, h):
-    # Test background: grid + coordinates + center ka laal cross.
-    # Isse dikh jata hai ki screen background ke kis hisse pe hai.
     img = Image.new("RGBA", (w, h), (30, 60, 140, 255))
     d = ImageDraw.Draw(img)
     for x in range(0, w + 1, 120):
@@ -38,10 +36,8 @@ def create_grid_bg(path, w, h):
     img.save(path)
     print(f"Created {path}")
 
-# Larger background for camera pan (Video is 200x200, so 400x400 gives room to pan)
-create_img("examples/bg.png", 400, 400, (0, 0, 255, 255)) # Blue
-
-# Wide background (document wala size 2160x1280) 720x1280 aur 1280x720 test ke liye.
+# Backgrounds
+create_img("examples/bg.png", 400, 400, (0, 0, 255, 255))
 create_grid_bg("examples/bg_wide.png", 2160, 1280)
 
 # ==========================
@@ -56,7 +52,6 @@ create_img("examples/oggy/part_5.png", 10, 30, (128, 0, 128, 255))
 create_img("examples/oggy/part_3.png", 12, 40, (165, 42, 42, 255))
 create_img("examples/oggy/part_4.png", 12, 40, (0, 0, 0, 255))
 
-# Faces
 create_img("examples/oggy/face_eyes_happy.png", 10, 5, (0, 0, 0, 255))
 create_img("examples/oggy/face_eyes_sad.png", 10, 5, (0, 0, 255, 255))
 create_img("examples/oggy/face_mouth_open.png", 8, 8, (255, 100, 100, 255))
@@ -74,7 +69,6 @@ create_img("examples/jerry/part_5.png", 8, 20, (0, 64, 0, 255))
 create_img("examples/jerry/part_3.png", 10, 20, (0, 0, 0, 255))
 create_img("examples/jerry/part_4.png", 10, 20, (0, 0, 0, 255))
 
-# Faces
 create_img("examples/jerry/face_eyes_happy.png", 8, 4, (0, 0, 0, 255))
 create_img("examples/jerry/face_mouth_open.png", 6, 6, (255, 100, 100, 255))
 
@@ -90,8 +84,25 @@ create_img("examples/tom/part_5.png", 9, 25, (30, 30, 30, 255))
 create_img("examples/tom/part_3.png", 11, 30, (20, 20, 20, 255))
 create_img("examples/tom/part_4.png", 11, 30, (20, 20, 20, 255))
 
-# Faces
 create_img("examples/tom/face_eyes_happy.png", 9, 5, (0, 0, 0, 255))
 create_img("examples/tom/face_mouth_open.png", 7, 7, (255, 100, 100, 255))
 
+# ==========================
+# 4. AUGIE (Blue/Sky Theme)
+# ==========================
+create_img("examples/augie/body.png", 38, 56, (96, 165, 250, 255))
+create_img("examples/augie/part_9.png", 32, 32, (219, 234, 254, 255))
+create_img("examples/augie/part_10.png", 14, 17, (37, 99, 235, 255))
+create_img("examples/augie/part_6.png", 10, 25, (29, 78, 216, 255))
+create_img("examples/augie/part_8.png", 14, 17, (37, 99, 235, 255))
+create_img("examples/augie/part_5.png", 10, 25, (29, 78, 216, 255))
+create_img("examples/augie/part_3.png", 11, 28, (30, 64, 175, 255))
+create_img("examples/augie/part_4.png", 11, 28, (30, 64, 175, 255))
+
+create_img("examples/augie/face_eyes_happy.png", 10, 5, (15, 23, 42, 255))
+create_img("examples/augie/face_eyes_sad.png", 10, 5, (37, 99, 235, 255))
+create_img("examples/augie/face_mouth_open.png", 8, 8, (239, 68, 68, 255))
+create_img("examples/augie/face_mouth_closed.png", 8, 4, (153, 27, 27, 255))
+
 print("All assets generated successfully!")
+        
