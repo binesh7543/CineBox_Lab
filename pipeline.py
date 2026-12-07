@@ -1,19 +1,12 @@
-#!/usr/bin/env python3
 """
-pipeline.py — Entrypoint & orchestrator for the scene-render pipeline.
+pipeline.py — Render pipeline core (importable, no sys.exit).
 
-Flow:
-  env-check → load JSON → open ffmpeg pipe → for each frame render & write
-  → close pipe → wait ffmpeg → upload to Telegram → cleanup → exit
-
-Responsibilities kept HERE (and only here):
-  * argument parsing
-  * environment validation
-  * JSON load + schema sanity checks
-  * frame loop driving renderer + ffmpeg writer
-  * orchestration of Telegram delivery + cleanup
+Exposes:
+  load_plan_file(path) -> dict   (validated)
+  validate_plan(data) -> dict    (raises PipelineError on bad schema)
+  run_pipeline(plan_dict) -> bool
+  main()                         (CLI wrapper; HTTP wrapper lives in app.py)
 """
-
 from __future__ import annotations
 
 import argparse
@@ -26,15 +19,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-# Local modules
 from renderer import render_frame, make_surface
 from ffmpeg_writer import FFmpegWriter
 from telegram_sender import send_video
 
 
-# --------------------------------------------------------------------------
-# Logging
-# --------------------------------------------------------------------------
 LOG_FORMAT = "%(asctime)s | %(levelname)-7s | %(name)s | %(message)s"
 logging.basicConfig(
     level=logging.INFO,
@@ -45,158 +34,125 @@ logging.basicConfig(
 log = logging.getLogger("pipeline")
 
 
-# --------------------------------------------------------------------------
-# Environment
-# --------------------------------------------------------------------------
+REQUIRED_TOP_KEYS = ("meta", "world", "frames")
+
+
+class PipelineError(Exception):
+    """Config / schema / runtime problem the caller should know about."""
+
+
+# ---------------------------------------------------------------------------
+# Env / plan loading
+# ---------------------------------------------------------------------------
 def load_env() -> tuple[str, str]:
-    """Read and validate Telegram credentials. Fail fast if missing."""
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-
     if not token:
-        log.error("TELEGRAM_BOT_TOKEN is not set — aborting.")
-        sys.exit(2)
+        raise PipelineError("TELEGRAM_BOT_TOKEN is not set")
     if not chat_id:
-        log.error("TELEGRAM_CHAT_ID is not set — aborting.")
-        sys.exit(2)
-
-    # Never log the token itself.
+        raise PipelineError("TELEGRAM_CHAT_ID is not set")
     log.info("Environment OK (chat_id=%s, token=<%d chars>)", chat_id, len(token))
     return token, chat_id
 
 
-# --------------------------------------------------------------------------
-# JSON loading & validation
-# --------------------------------------------------------------------------
-REQUIRED_TOP_KEYS = ("meta", "world", "frames")
-
-
-def load_plan(path: Path) -> dict[str, Any]:
-    """Load plan.json and verify presence of critical top-level keys."""
-    if not path.exists():
-        log.error("Input JSON not found: %s", path)
-        sys.exit(2)
-
-    log.info("Loading plan JSON: %s", path)
-    try:
-        with path.open("r", encoding="utf-8") as fh:
-            data = json.load(fh)
-    except json.JSONDecodeError as exc:
-        log.error("Invalid JSON in %s: %s", path, exc)
-        sys.exit(2)
-
+def validate_plan(data: Any) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise PipelineError("plan must be a JSON object")
     missing = [k for k in REQUIRED_TOP_KEYS if k not in data]
     if missing:
-        log.error("JSON missing required top-level keys: %s", missing)
-        sys.exit(2)
-
+        raise PipelineError(f"plan missing required keys: {missing}")
     meta = data["meta"]
-    if "canvas" not in meta or "width" not in meta["canvas"] or "height" not in meta["canvas"]:
-        log.error("meta.canvas.width/height missing in JSON")
-        sys.exit(2)
-
+    canvas = meta.get("canvas", {}) if isinstance(meta, dict) else {}
+    if "width" not in canvas or "height" not in canvas:
+        raise PipelineError("meta.canvas.width/height missing")
     frames = data["frames"]
     if not isinstance(frames, list) or not frames:
-        log.error("frames[] is empty or not a list")
-        sys.exit(2)
-
+        raise PipelineError("frames[] is empty or not a list")
     log.info(
-        "Plan OK — canvas=%dx%d fps=%s frames=%d lines=%s",
-        meta["canvas"]["width"],
-        meta["canvas"]["height"],
-        meta.get("fps", 15),
-        len(frames),
-        meta.get("lines", "?"),
+        "Plan validated — canvas=%sx%s fps=%s frames=%d lines=%s",
+        canvas["width"], canvas["height"],
+        meta.get("fps", 15), len(frames), meta.get("lines", "?"),
     )
     return data
 
 
-# --------------------------------------------------------------------------
-# Main pipeline
-# --------------------------------------------------------------------------
-def run(plan_path: Path) -> int:
+def load_plan_file(path: Path) -> dict[str, Any]:
+    path = Path(path)
+    if not path.exists():
+        raise PipelineError(f"plan file not found: {path.resolve()}")
+    try:
+        with path.open("r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except json.JSONDecodeError as exc:
+        raise PipelineError(f"invalid JSON in {path}: {exc}") from exc
+    return validate_plan(data)
+
+
+# ---------------------------------------------------------------------------
+# Core render
+# ---------------------------------------------------------------------------
+def run_pipeline(plan: dict[str, Any]) -> bool:
+    """Render + upload. Returns True on success, False on any failure."""
     t_start = time.monotonic()
 
-    # 1) env
-    token, chat_id = load_env()
+    try:
+        token, chat_id = load_env()
+        plan = validate_plan(plan)
+    except PipelineError as exc:
+        log.error("Setup error: %s", exc)
+        return False
 
-    # 2) plan
-    plan = load_plan(plan_path)
     meta = plan["meta"]
     canvas = meta["canvas"]
     width = int(canvas["width"])
     height = int(canvas["height"])
     fps = int(meta.get("fps", 15))
     frames = plan["frames"]
-    lines_map = {entry["line"]: entry["text"] for entry in plan.get("plan", [])}
+    lines_map = {e["line"]: e["text"] for e in plan.get("plan", [])}
+    world = plan.get("world", {})
 
-    # 3) output file — named temp in /tmp
     out_fd, out_path = tempfile.mkstemp(prefix="render_", suffix=".mp4", dir="/tmp")
-    os.close(out_fd)  # ffmpeg will open it
+    os.close(out_fd)
     log.info("Output file: %s", out_path)
 
-    # 4) render + pipe to ffmpeg
     surface = make_surface(width, height)
-
-    writer = FFmpegWriter(
-        output_path=out_path,
-        width=width,
-        height=height,
-        fps=fps,
-    )
+    writer = FFmpegWriter(output_path=out_path, width=width, height=height, fps=fps)
 
     try:
         writer.start()
         total = len(frames)
         for idx, frame_obj in enumerate(frames):
-            render_frame(
-                surface=surface,
-                frame_obj=frame_obj,
-                lines_map=lines_map,
-                world=plan["world"],
-            )
+            render_frame(surface=surface, frame_obj=frame_obj,
+                         lines_map=lines_map, world=world)
             surface.flush()
             writer.write_frame(surface.get_data())
-
-            # progress log every 15 frames (≈1 s of video @ 15 fps)
             if idx % 15 == 0 or idx == total - 1:
                 log.info("Rendered frame %d/%d", idx + 1, total)
-
         writer.finish()
     except Exception:
-        log.exception("Rendering failed — aborting")
+        log.exception("Render/encode failed")
         writer.kill()
         _safe_unlink(out_path)
-        return 1
+        return False
 
-    render_secs = time.monotonic() - t_start
-    log.info("Render complete in %.1fs → %s (%.2f MB)", render_secs, out_path,
+    log.info("Render complete in %.1fs → %.2f MB",
+             time.monotonic() - t_start,
              Path(out_path).stat().st_size / (1024 * 1024))
 
-    # 5) Telegram delivery
     try:
-        ok = send_video(
-            bot_token=token,
-            chat_id=chat_id,
-            video_path=out_path,
-            caption="Rendered scene",
-        )
+        ok = send_video(token, chat_id, out_path, caption="Rendered scene")
     except Exception:
-        log.exception("Telegram delivery raised — cleaning up")
-        _safe_unlink(out_path)
-        return 1
+        log.exception("Telegram raised")
+        ok = False
 
     if not ok:
-        log.error("Telegram delivery reported failure — cleaning up")
+        log.error("Telegram delivery failed")
         _safe_unlink(out_path)
-        return 1
+        return False
 
-    # 6) cleanup
     _safe_unlink(out_path)
-
-    total_secs = time.monotonic() - t_start
-    log.info("Pipeline finished successfully in %.1fs", total_secs)
-    return 0
+    log.info("Pipeline success in %.1fs", time.monotonic() - t_start)
+    return True
 
 
 def _safe_unlink(path: str) -> None:
@@ -209,30 +165,24 @@ def _safe_unlink(path: str) -> None:
         log.warning("Could not remove %s: %s", path, exc)
 
 
-# --------------------------------------------------------------------------
-# CLI
-# --------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# CLI (local use: `python pipeline.py --json plan.json`)
+# ---------------------------------------------------------------------------
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Scene render → ffmpeg → telegram pipeline")
-    p.add_argument(
-        "--json",
-        default="plan.json",
-        type=Path,
-        help="Path to input plan JSON (default: plan.json)",
-    )
+    p = argparse.ArgumentParser()
+    p.add_argument("--json", default="plan.json", type=Path)
     return p.parse_args(argv)
 
 
 def main() -> int:
     args = parse_args()
-    log.info("Pipeline start — json=%s", args.json)
+    log.info("CLI start — json=%s", args.json)
     try:
-        return run(args.json)
-    except SystemExit as exc:
-        return int(exc.code or 0)
-    except Exception:
-        log.exception("Unhandled exception")
-        return 1
+        plan = load_plan_file(args.json)
+    except PipelineError as exc:
+        log.error("%s", exc)
+        return 2
+    return 0 if run_pipeline(plan) else 1
 
 
 if __name__ == "__main__":
