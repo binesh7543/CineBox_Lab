@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-# Local modules (written in later files)
+# Local modules
 from renderer import render_frame, make_surface
 from ffmpeg_writer import FFmpegWriter
 from telegram_sender import send_video
@@ -137,7 +137,6 @@ def run(plan_path: Path) -> int:
 
     # 4) render + pipe to ffmpeg
     surface = make_surface(width, height)
-    ctx = None  # created lazily inside render_frame? no — pass surface
 
     writer = FFmpegWriter(
         output_path=out_path,
@@ -150,12 +149,11 @@ def run(plan_path: Path) -> int:
         writer.start()
         total = len(frames)
         for idx, frame_obj in enumerate(frames):
-            frame_no = frame_obj.get("frame", idx)
             render_frame(
                 surface=surface,
                 frame_obj=frame_obj,
-                meta=meta,
                 lines_map=lines_map,
+                world=plan["world"],
             )
             surface.flush()
             writer.write_frame(surface.get_data())
