@@ -3,7 +3,7 @@
 # ------------------------------------------------------------------
 
 # Cairo bindings — used for all per-frame ARGB32 drawing
-pycairo==1.26.4
+pycairo==1.26.1
 
 # HTTP client for Telegram Bot API (multipart sendVideo upload)
 requests==2.32.3
