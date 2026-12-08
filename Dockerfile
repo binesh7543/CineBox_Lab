@@ -1,21 +1,14 @@
 # ------------------------------------------------------------------
-# Dockerfile — Python + Cairo + FFmpeg runtime for the render pipeline
+# Dockerfile — HTTP server (Flask + gunicorn) around render pipeline
 # ------------------------------------------------------------------
 FROM python:3.11-slim-bookworm
 
-# ---- Runtime hygiene ------------------------------------------------
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PORT=8080
 
-# ---- System deps ----------------------------------------------------
-#  libcairo2       : runtime library for pycairo
-#  libcairo2-dev   : headers (only needed if wheel not found)
-#  pkg-config      : pycairo build helper
-#  build-essential : gcc for any extension that has no wheel
-#  ffmpeg          : H.264 encoder
-#  fonts-dejavu-core : DejaVu Sans font used by text.py
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libcairo2 \
         libcairo2-dev \
@@ -26,23 +19,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-# ---- Python deps ----------------------------------------------------
 WORKDIR /app
 
 COPY requirements.txt /app/requirements.txt
 RUN pip install --upgrade pip \
  && pip install -r /app/requirements.txt
 
-# ---- Application ----------------------------------------------------
 COPY . /app
 
-# ---- Runtime contract ----------------------------------------------
-# Required ENV (injected at `docker run`):
-#   TELEGRAM_BOT_TOKEN
-#   TELEGRAM_CHAT_ID
-# plan.json is baked in from the build context but may be overridden
-#   -v ./my-plan.json:/app/plan.json
-# ENTRYPOINT runs the pipeline; CMD supplies default args.
+EXPOSE 8080
 
-ENTRYPOINT ["python", "pipeline.py"]
-CMD ["--json", "plan.json"]
+# gunicorn: 1 worker (in-memory render lock), 4 threads so /health
+# responds while a render is running, 300s timeout for slow uploads.
+CMD ["sh", "-c", "exec gunicorn -b 0.0.0.0:${PORT:-8080} -w 1 --threads 4 -t 300 app:app"]
