@@ -6,6 +6,13 @@ Exposes:
   validate_plan(data) -> dict    (raises PipelineError on bad schema)
   run_pipeline(plan_dict, route) -> bool
   main()                         (CLI wrapper; HTTP wrapper lives in app.py)
+
+Routes (decided by checking.py):
+  raw_image : render every frame (max 3) -> PNG -> each one to Telegram
+  raw_video : render all frames -> FFmpeg -> mp4 -> Telegram
+
+Errors: every failure is sent to Telegram as plain text
+(step + frame number if known + error). The original JSON is not sent.
 """
 from __future__ import annotations
 
@@ -32,7 +39,9 @@ logging.basicConfig(
 )
 log = logging.getLogger("pipeline")
 
-REQUIRED_TOP_KEYS = ("meta", "world", "frames")
+# "world" is optional for now (world library is on hold).
+REQUIRED_TOP_KEYS = ("meta", "frames")
+IMAGE_FRAME_LIMIT = 3
 
 
 class PipelineError(Exception):
@@ -59,17 +68,27 @@ def validate_plan(data: Any) -> dict[str, Any]:
     missing = [k for k in REQUIRED_TOP_KEYS if k not in data]
     if missing:
         raise PipelineError(f"plan missing required keys: {missing}")
+
     meta = data["meta"]
-    canvas = meta.get("canvas", {}) if isinstance(meta, dict) else {}
-    if "width" not in canvas or "height" not in canvas:
+    if not isinstance(meta, dict):
+        raise PipelineError("meta must be an object")
+    canvas = meta.get("canvas")
+    if not isinstance(canvas, dict) or "width" not in canvas or "height" not in canvas:
         raise PipelineError("meta.canvas.width/height missing")
+    try:
+        w, h = int(canvas["width"]), int(canvas["height"])
+    except (TypeError, ValueError):
+        raise PipelineError("meta.canvas.width/height must be numbers")
+    if w <= 0 or h <= 0:
+        raise PipelineError("meta.canvas.width/height must be greater than 0")
+
     frames = data["frames"]
     if not isinstance(frames, list) or not frames:
         raise PipelineError("frames[] is empty or not a list")
+
     log.info(
         "Plan validated — canvas=%sx%s fps=%s frames=%d lines=%s",
-        canvas["width"], canvas["height"],
-        meta.get("fps", 15), len(frames), meta.get("lines", "?"),
+        w, h, meta.get("fps", 15), len(frames), meta.get("lines", "?"),
     )
     return data
 
@@ -99,8 +118,7 @@ def run_pipeline(plan: dict[str, Any], route: str = "raw_video") -> bool:
         plan = validate_plan(plan)
     except PipelineError as exc:
         log.error("Setup error: %s", exc)
-        # एरर सीधे टेलीग्राम पर भेजें (अगर टोकन उपलब्ध है)
-        _send_direct_error(f"Setup Error: {exc}")
+        _send_direct_error(f"Step: setup\nError: {exc}")
         return False
 
     meta = plan["meta"]
@@ -109,79 +127,134 @@ def run_pipeline(plan: dict[str, Any], route: str = "raw_video") -> bool:
     height = int(canvas["height"])
     fps = int(meta.get("fps", 15))
     frames = plan["frames"]
-    lines_map = {e["line"]: e["text"] for e in plan.get("plan", [])}
-    world = plan.get("world", {})
 
-    surface = make_surface(width, height)
+    try:
+        lines_map = {e["line"]: e["text"] for e in plan.get("plan", [])}
+    except (TypeError, KeyError) as exc:
+        log.error("Bad plan[] entries: %s", exc)
+        _report(token, chat_id, "setup", f"plan[] entries need 'line' and 'text' ({exc!r})")
+        return False
 
-    # -----------------------------------------------------------------
-    # रास्ता 1: Single Image Mode (Direct to Output Area)
-    # -----------------------------------------------------------------
+    world = plan.get("world")
+    if not isinstance(world, dict):
+        world = {}  # world is optional -> renderer falls back to black
+
+    try:
+        surface = make_surface(width, height)
+    except Exception as exc:
+        log.exception("make_surface failed")
+        _report(token, chat_id, "setup (canvas)", _exc_text(exc))
+        return False
+
     if route == "raw_image":
-        try:
-            log.info("Mode: Single Image Test. Rendering frame 1...")
-            # सिर्फ पहला फ्रेम रेंडर करें
-            render_frame(surface=surface, frame_obj=frames[0], lines_map=lines_map, world=world)
-            
-            out_path = f"/tmp/render_{int(time.time())}.png"
-            surface.write_to_png(out_path)
-            log.info("Image saved: %s", out_path)
-            
-            # टेलीग्राम पर इमेज भेजें
-            ok = send_photo(token, chat_id, out_path, caption="CineBox Preview")
-            _safe_unlink(out_path)
-            return ok
-        except Exception as exc:
-            log.exception("Image Render failed")
-            send_error_message(token, chat_id, f"Image Render Failed: {exc}")
-            return False
+        return _run_image(surface, frames, lines_map, world, token, chat_id)
+    return _run_video(surface, frames, lines_map, world, token, chat_id,
+                      width, height, fps, t_start)
 
-    # -----------------------------------------------------------------
-    # रास्ता 2: Video Mode (Cairo -> FFmpeg -> Output Area)
-    # -----------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Route 1: Image (every frame, max 3 -> Telegram directly)
+# ---------------------------------------------------------------------------
+def _run_image(surface, frames, lines_map, world, token, chat_id) -> bool:
+    use_frames = frames[:IMAGE_FRAME_LIMIT]
+    total = len(use_frames)
+    log.info("Mode: Image. Rendering %d frame(s)...", total)
+
+    paths: list[str] = []
+    current = None
+    try:
+        stamp = int(time.time())
+        for idx, frame_obj in enumerate(use_frames, start=1):
+            current = idx
+            render_frame(surface=surface, frame_obj=frame_obj,
+                         lines_map=lines_map, world=world)
+            out_path = f"/tmp/render_{stamp}_{idx}.png"
+            surface.write_to_png(out_path)
+            paths.append(out_path)
+            log.info("Image saved: %s", out_path)
+    except Exception as exc:
+        log.exception("Image render failed")
+        _report(token, chat_id, "render (image)", _exc_text(exc), current, total)
+        _cleanup(paths)
+        return False
+
+    ok_all = True
+    for idx, path in enumerate(paths, start=1):
+        try:
+            ok = send_photo(token, chat_id, path,
+                            caption=f"CineBox Preview {idx}/{total}")
+            detail = "Telegram upload failed"
+        except Exception as exc:
+            log.exception("Telegram raised")
+            ok = False
+            detail = _exc_text(exc)
+        if not ok:
+            _report(token, chat_id, "telegram send (image)", detail, idx, total)
+            ok_all = False
+            break
+
+    _cleanup(paths)
+    return ok_all
+
+
+# ---------------------------------------------------------------------------
+# Route 2: Video (Cairo -> FFmpeg -> Telegram)
+# ---------------------------------------------------------------------------
+def _run_video(surface, frames, lines_map, world, token, chat_id,
+               width, height, fps, t_start) -> bool:
     out_fd, out_path = tempfile.mkstemp(prefix="render_", suffix=".mp4", dir="/tmp")
     os.close(out_fd)
     log.info("Output video file: %s", out_path)
 
     writer = FFmpegWriter(output_path=out_path, width=width, height=height, fps=fps)
 
+    total = len(frames)
+    stage = "ffmpeg start"
+    current = None
     try:
         writer.start()
-        total = len(frames)
+        stage = "render (video)"
         for idx, frame_obj in enumerate(frames):
+            current = idx + 1
             render_frame(surface=surface, frame_obj=frame_obj,
                          lines_map=lines_map, world=world)
             surface.flush()
             writer.write_frame(surface.get_data())
             if idx % 15 == 0 or idx == total - 1:
                 log.info("Rendered frame %d/%d", idx + 1, total)
+        stage = "ffmpeg finish"
+        current = None
         writer.finish()
     except Exception as exc:
         log.exception("Render/encode failed")
-        writer.kill()
+        try:
+            writer.kill()
+        except Exception:
+            pass
         _safe_unlink(out_path)
-        # एरर सीधे टेलीग्राम पर भेजें
-        send_error_message(token, chat_id, f"Video Render/Encode Failed: {exc}")
+        _report(token, chat_id, stage, _exc_text(exc), current,
+                total if current else None)
         return False
 
     log.info("Render complete in %.1fs → %.2f MB",
              time.monotonic() - t_start,
              Path(out_path).stat().st_size / (1024 * 1024))
 
-    # Final Delivery
+    # Final delivery
     try:
         ok = send_video(token, chat_id, out_path, caption="Rendered Scene")
+        detail = "Telegram upload failed"
     except Exception as exc:
         log.exception("Telegram raised")
-        send_error_message(token, chat_id, f"Telegram Exception: {exc}")
         ok = False
-
-    if not ok:
-        log.error("Telegram delivery failed")
-        _safe_unlink(out_path)
-        return False
+        detail = _exc_text(exc)
 
     _safe_unlink(out_path)
+    if not ok:
+        log.error("Telegram delivery failed")
+        _report(token, chat_id, "telegram send (video)", detail)
+        return False
+
     log.info("Pipeline success in %.1fs", time.monotonic() - t_start)
     return True
 
@@ -189,6 +262,28 @@ def run_pipeline(plan: dict[str, Any], route: str = "raw_video") -> bool:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+def _exc_text(exc: Exception) -> str:
+    return f"{type(exc).__name__}: {exc}"
+
+
+def _report(token: str, chat_id: str, step: str, detail: str,
+            frame: int | None = None, total: int | None = None) -> None:
+    """Send a plain-text error to Telegram: step, frame (if known), error."""
+    lines = [f"Step: {step}"]
+    if frame is not None:
+        lines.append(f"Frame: {frame}/{total}" if total else f"Frame: {frame}")
+    lines.append(f"Error: {detail}")
+    try:
+        send_error_message(token, chat_id, "\n".join(lines))
+    except Exception:
+        log.exception("Could not send error to Telegram")
+
+
+def _cleanup(paths: list[str]) -> None:
+    for p in paths:
+        _safe_unlink(p)
+
+
 def _safe_unlink(path: str) -> None:
     try:
         os.unlink(path)
@@ -200,11 +295,14 @@ def _safe_unlink(path: str) -> None:
 
 
 def _send_direct_error(error_msg: str) -> None:
-    """अगर load_env फेल हो जाए तो सीधे env से टोकन निकालकर एरर भेजें।"""
+    """If load_env fails, still try to send the error using raw env values."""
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     chat_id = os.environ.get("TELEGRAM_CHAT_ID")
     if token and chat_id:
-        send_error_message(token, chat_id, error_msg)
+        try:
+            send_error_message(token, chat_id, error_msg)
+        except Exception:
+            log.exception("Could not send error to Telegram")
 
 
 # ---------------------------------------------------------------------------
@@ -217,17 +315,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main() -> int:
+    # Imported here to avoid a circular import (checking imports pipeline).
+    from checking import route_request
+
     args = parse_args()
     log.info("CLI start — json=%s", args.json)
     try:
         plan = load_plan_file(args.json)
+        route = route_request(plan)
     except PipelineError as exc:
         log.error("%s", exc)
-        _send_direct_error(f"CLI JSON Error: {exc}")
+        _send_direct_error(f"Step: CLI JSON check\nError: {exc}")
         return 2
-    
-    # CLI से रन करने पर डिफ़ॉल्ट रूप से वीडियो बनेगा
-    return 0 if run_pipeline(plan, route="raw_video") else 1
+
+    return 0 if run_pipeline(plan, route=route) else 1
 
 
 if __name__ == "__main__":
