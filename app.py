@@ -32,7 +32,8 @@ from pipeline import (
     run_pipeline,
     validate_plan,
 )
-
+from checking import route_request
+from telegram_sender import send_error_message
 
 logging.basicConfig(
     level=logging.INFO,
@@ -78,6 +79,13 @@ def _check_auth() -> bool:
     got = request.headers.get("X-Auth-Token", "")
     return got == expected
 
+def _send_server_error(msg: str):
+    """सर्वर लेवल एरर (जैसे गलत JSON) सीधे टेलीग्राम पर भेजने के लिए।"""
+    token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID")
+    if token and chat_id:
+        send_error_message(token, chat_id, f"Server API Error: {msg}")
+
 
 @app.post("/render")
 def render():
@@ -100,7 +108,13 @@ def render():
             plan = load_plan_file(plan_path)
             log.info("Render triggered — plan from file: %s", plan_path)
 
-        success = run_pipeline(plan)
+        # 1. चेकिंग लेयर (Routing)
+        route = route_request(plan)
+        log.info("Routing to: %s", route)
+
+        # 2. पाइपलाइन रन करें
+        success = run_pipeline(plan, route=route)
+        
         _state["last_result"] = "success" if success else "failed"
         _state["last_finished_at"] = _now()
 
@@ -110,17 +124,19 @@ def render():
                 "result": "success",
                 "finished_at": _state["last_finished_at"],
             }), 200
-        return jsonify({"ok": False, "error": "pipeline failed — see server logs"}), 500
+        return jsonify({"ok": False, "error": "pipeline failed — check Telegram/Output"}), 500
 
     except PipelineError as exc:
         _state["last_result"] = f"validation_error: {exc}"
         _state["last_finished_at"] = _now()
         log.error("Plan validation error: %s", exc)
+        _send_server_error(f"Validation Error: {exc}")
         return jsonify({"ok": False, "error": str(exc)}), 400
     except Exception as exc:
         log.exception("Unhandled error in /render")
         _state["last_result"] = f"error: {exc}"
         _state["last_finished_at"] = _now()
+        _send_server_error(f"Fatal Server Error: {exc}")
         return jsonify({"ok": False, "error": str(exc)}), 500
     finally:
         _state["running"] = False
