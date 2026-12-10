@@ -1,11 +1,11 @@
 """
-telegram_sender.py — Upload a rendered mp4 to Telegram via sendVideo.
+telegram_sender.py — Upload a rendered mp4, image, or text error to Telegram.
 
 Design:
   * Plain HTTPS multipart upload using `requests`.
-  * One retry on network errors or 5xx responses (per planning decision).
+  * One retry on network errors or 5xx responses (for video uploads).
   * Never logs the bot token.
-  * Returns True on success, False on definitive failure (4xx, retry exhausted).
+  * Returns True on success, False on definitive failure.
   * Raises only on programming errors — callers can treat False as "deliver failed".
 """
 
@@ -24,6 +24,9 @@ UPLOAD_TIMEOUT = (15, 120)   # (connect, read) seconds — big files, slow net
 RETRY_DELAY_SEC = 3
 
 
+# ---------------------------------------------------------------------------
+# 1. Video Sender (पुराना वाला, वैसा ही है)
+# ---------------------------------------------------------------------------
 def send_video(
     bot_token: str,
     chat_id: str,
@@ -34,7 +37,6 @@ def send_video(
 ) -> bool:
     """
     Upload `video_path` to `chat_id` via sendVideo.
-
     Returns True on 2xx + ok=true, False otherwise.
     """
     path = Path(video_path)
@@ -111,6 +113,73 @@ def send_video(
         return False
 
     return False
+
+
+# ---------------------------------------------------------------------------
+# 2. Photo Sender (नया: सिंगल इमेज प्रीव्यू के लिए)
+# ---------------------------------------------------------------------------
+def send_photo(bot_token: str, chat_id: str, image_path: str | Path, caption: str = "") -> bool:
+    """Upload an image to Telegram via sendPhoto."""
+    path = Path(image_path)
+    if not path.exists() or path.stat().st_size == 0:
+        log.error("send_photo: file missing/empty: %s", path)
+        return False
+
+    url = f"{API_BASE}/bot{bot_token}/sendPhoto"
+    safe_url = f"{API_BASE}/bot<TOKEN>/sendPhoto"
+    log.info("Telegram sendPhoto — %s", safe_url)
+
+    try:
+        with path.open("rb") as fh:
+            files = {"photo": (path.name, fh, "image/png")}
+            data = {"chat_id": chat_id, "caption": caption}
+            resp = requests.post(url, data=data, files=files, timeout=UPLOAD_TIMEOUT)
+            
+        body = resp.json()
+        if resp.ok and body.get("ok") is True:
+            log.info("Telegram Photo delivery OK")
+            return True
+            
+        log.error("Telegram Photo rejected (HTTP %d): %s", resp.status_code, body.get("description"))
+        return False
+    except Exception as exc:
+        log.error("sendPhoto failed: %s", exc)
+        return False
+
+
+# ---------------------------------------------------------------------------
+# 3. Error Message Sender (नया: सिस्टम एरर टेलीग्राम पर भेजने के लिए)
+# ---------------------------------------------------------------------------
+def send_error_message(bot_token: str, chat_id: str, error_text: str) -> bool:
+    """Send a text error message directly to Telegram."""
+    if not bot_token or not chat_id:
+        log.error("Cannot send error: bot_token or chat_id missing")
+        return False
+
+    url = f"{API_BASE}/bot{bot_token}/sendMessage"
+    safe_url = f"{API_BASE}/bot<TOKEN>/sendMessage"
+    
+    # टेलीग्राम का टेक्स्ट लिमिट (4096 chars) से बचने के लिए ट्रिम करें
+    safe_text = f"❌ CineBox Error:\n\n{error_text}"
+    if len(safe_text) > 4000:
+        safe_text = safe_text[:4000] + "\n... (truncated)"
+
+    payload = {
+        "chat_id": chat_id,
+        "text": safe_text,
+        "parse_mode": "Markdown"
+    }
+
+    log.info("Sending error message via Telegram — %s", safe_url)
+    try:
+        resp = requests.post(url, json=payload, timeout=15)
+        if resp.ok and resp.json().get("ok") is True:
+            return True
+        log.error("Failed to send error (HTTP %d): %s", resp.status_code, resp.text)
+        return False
+    except Exception as exc:
+        log.error("send_error_message failed: %s", exc)
+        return False
 
 
 # ---------------------------------------------------------------------------
