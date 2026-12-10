@@ -1,102 +1,105 @@
+समझ गया! मोबाइल से कॉपी करने में दिक्कत न हो, इसलिए मैंने पूरे डॉक्यूमेंट को एक ही कोड ब्लॉक (Code Block) में डाल दिया है। आप नीचे दिए गए ब्लॉक के ऊपर "Copy" बटन दबाएं और सीधे अपनी .md फाइल में पेस्ट कर दें।
 
+टोन बिल्कुल नॉर्मल बातचीत वाला (Hinglish) रखा है ताकि पढ़ने में भी आसान लगे।
 
-CineBox Renderer API (Updated Architecture)
+```markdown
+# CineBox Renderer API (Updated Architecture)
 
-तारीख: गुरुवार, 10 दिसंबर 2026
-समय: सुबह 9:33 AM (IST)
-वर्जन: 2.0 (Routing, Image Mode & Error Reporting Added)
-
----
-
-Step 1: हमारी हर फाइल का क्या काम है और कैसे काम कर रही है?
-
-नए अपडेट के बाद हमारा सिस्टम मॉड्यूलर (Modular) हो गया है। अब हर फाइल का एक तय काम है:
-
-1. app.py (HTTP Server & Gatekeeper):
-   · यह सबसे पहला एंट्री पॉइंट है। बाहर से जो भी URL (POST /render) पर रिक्वेस्ट आती है, इसे यह रिसीव करता है।
-   · यह टोकन (Auth) चेक करता है और डेटा को अगले स्टेप पर भेजता है। अगर सर्वर लेवल पर कोई गलती (जैसे गलत JSON) होती है, तो यह सीधे टेलीग्राम पर एरर भेजता है।
-2. checking.py (Decision Maker / Router):
-   · यह तय करता है कि रेंडरिंग किस रास्ते से जाएगी।
-   · फिलहाल यह Image Mode और Video Mode को अलग-अलग पहचानता है। (Hold वाले रास्तों को भी यही कंट्रोल करेगा)।
-3. pipeline.py (Core Manager):
-   · यह असली मैनेजर है। यह checking से रास्ता लेकर काम शुरू करता है।
-   · अगर Image Mode है, तो यह सिर्फ 1 फ्रेम रेंडर करके सीधे टेलीग्राम भेज देता है (जल्दी टेस्टिंग के लिए)।
-   · अगर Video Mode है, तो यह Cairo से फ्रेम्स बनवाकर FFmpeg से वीडियो बनवाता है।
-   · अगर बीच में कहीं भी एरर आती है, तो यह उसे सीधे टेलीग्राम पर भेजता है।
-4. telegram_sender.py (Delivery Boy):
-   · इसका काम सिर्फ आउटपुट भेजना है। इसमें 3 फंक्शन हैं: वीडियो भेजने के लिए (send_video), इमेज भेजने के लिए (send_photo), और एरर मैसेज भेजने के लिए (send_error_message)।
-5. renderer.py, shapes.py, text.py (Drawing Engine - Unchanged):
-   · ये आपके पुराने वाले ही हैं। ये Cairo के जरिए डिजाइन (आकार, टेक्स्ट, रंग) बनाने का काम करते हैं। इन्हें हमने नहीं छेड़ा है।
-6. ffmpeg_writer.py (Video Encoder - Unchanged):
-   · Cairo से आने वाले रॉ फ्रेम्स को लेकर FFmpeg के जरिए .mp4 वीडियो बनाता है।
+**Date:** Thursday, 10 December 2026  
+**Time:** 9:33 AM (IST)  
+**Version:** 2.0 (Routing, Image Mode & Error Reporting Added)
 
 ---
 
-Step 2: अभी के लिए सिस्टम को कैसे यूज़ करेंगे?
+## Step 1: Hamari Har File Ka Kya Kaam Hai? (System Breakdown)
 
-अब आपके पास सिस्टम टेस्ट करने के दो तरीके हैं: Image Preview और Full Video। आप अपने JSON प्लान में meta के अंदर mode सेट करके इसे कंट्रोल कर सकते हैं।
+Naye update ke baad hamara system ab modular ho gaya hai. Har file ka apna ek fix kaam hai:
 
-1. तेज़ टेस्टिंग (Image Mode)
+1. **`app.py` (HTTP Server & Gatekeeper):**
+   * Ye sabse pehla entry point hai. Bahar se jo bhi request `POST /render` par aati hai, ise ye receive karta hai.
+   * Ye Auth Token check karta hai aur data ko aage badhata hai. Agar server level par koi gadbad (jaise galat JSON) hoti hai, toh ye seedha Telegram par error bhej deta hai.
 
-अगर आप सिर्फ यह देखना चाहते हैं कि डिज़ाइन कैसा बन रहा है (बिना 15-30 सेकंड वीडियो का इंतज़ार किए), तो अपने JSON में "mode": "image" डालें।
-Request Example:
+2. **`checking.py` (Decision Maker / Router):**
+   * Ye decide karta hai ki rendering kis raste se jayegi.
+   * Abhi ye **Image Mode** aur **Video Mode** ko alag-alag pehchanta hai. (Hold wale raste bhi yahi control karega).
 
-```bash
-curl -X POST https://<your-service>.onrender.com/render \
-  -H "Content-Type: application/json" \
-  -H "X-Auth-Token: my-super-secret" \
-  -d '{
-    "meta": {
-      "mode": "image",
-      "canvas": { "width": 720, "height": 1280 }, 
-      "fps": 15
-    },
-    "world": { ... },
-    "plan": [ ... ],
-    "frames": [ ... ]
-  }'
+3. **`pipeline.py` (Core Manager):**
+   * Ye asli manager hai. Ye `checking` se rasta leke kaam shuru karta hai.
+   * Agar **Image Mode** hai, toh ye sirf 1 frame render karke seedha Telegram bhej deta hai (fast testing ke liye).
+   * Agar **Video Mode** hai, toh ye Cairo se frames banwa kar FFmpeg se video banwata hai.
+   * Agar beech mein kahin bhi error aati hai, toh ye use seedha Telegram par bhej deta hai.
+
+4. **`telegram_sender.py` (Delivery Boy):**
+   * Iska kaam sirf output bhejna hai. Isme 3 functions hain: Video bhejne ke liye (`send_video`), Image bhejne ke liye (`send_photo`), aur Error message bhejne ke liye (`send_error_message`).
+
+5. **`renderer.py`, `shapes.py`, `text.py` (Drawing Engine - Unchanged):**
+   * Ye aapke purane wale hi hain. Ye Cairo ke zariye design (shapes, text, colors) banane ka kaam karte hain. Inhe humne nahi chheda hai.
+
+6. **`ffmpeg_writer.py` (Video Encoder - Unchanged):**
+   * Cairo se aane wale raw frames ko le kar FFmpeg ke zariye `.mp4` video banata hai.
+
+---
+
+## Step 2: Abhi Ke Liye System Ko Kaise Use Karenge? (How to Use)
+
+Ab aapke paas system test karne ke do tarike hain: **Image Preview** aur **Full Video**. Aap apne JSON plan mein `meta` ke andar `mode` set karke ise control kar sakte hain.
+
+### 1. Fast Testing (Image Mode)
+Agar aap sirf ye dekhna chahte hain ki design kaisa ban raha hai (bina 15-30 second video ka wait kiye), toh apne JSON mein `"mode": "image"` daalein.
+**Request Example:**
+```json
+{
+  "meta": {
+    "mode": "image",
+    "canvas": { "width": 720, "height": 1280 }, 
+    "fps": 15
+  },
+  "world": { ... },
+  "plan": [ ... ],
+  "frames": [ ... ]
+}
 ```
 
-रिजल्ट: आपको तुरंत टेलीग्राम पर एक PNG इमेज मिलेगी।
+Result: Aapko turant Telegram par ek PNG Image milegi.
 
-2. पूरा वीडियो बनाना (Video Mode)
+2. Full Video Rendering (Video Mode)
 
-अगर आप पूरा वीडियो बनाना चाहते हैं, तो JSON में "mode": "video" रखें (या इसे खाली छोड़ दें, यह डिफ़ॉल्ट है)।
+Agar aap pura video banana chahte hain, toh JSON mein "mode": "video" rakhein (ya ise khaali chhod dein, ye default hai).
 Request Example:
 
-```bash
-curl -X POST https://<your-service>.onrender.com/render \
-  -H "Content-Type: application/json" \
-  -H "X-Auth-Token: my-super-secret" \
-  -d '{
-    "meta": {
-      "mode": "video",
-      "canvas": { "width": 720, "height": 1280 }, 
-      "fps": 15
-    },
-    "world": { ... },
-    "plan": [ ... ],
-    "frames": [ ... ]
-  }'
+```json
+{
+  "meta": {
+    "mode": "video",
+    "canvas": { "width": 720, "height": 1280 }, 
+    "fps": 15
+  },
+  "world": { ... },
+  "plan": [ ... ],
+  "frames": [ ... ]
+}
 ```
 
-रिजल्ट: आपको टेलीग्राम पर MP4 वीडियो मिलेगा।
+Result: Aapko Telegram par MP4 Video milega.
 
-3. एरर चेकिंग (Every Error -> Output Area)
+3. Error Checking (Every Error -> Output Area)
 
-अब अगर आपका JSON ख़राब है, या Cairo/FFmpeg में कोई प्रॉब्लम आती है, तो सर्वर क्रैश नहीं होगा। आपको सीधे आपके टेलीग्राम चैट पर एक एरर मैसेज (❌ CineBox Error: ...) आ जाएगा, जिससे आपको बार-बार सर्वर लॉग्स चेक नहीं करने पड़ेंगे।
-
----
-
-Step 3: Hold पर रखी गई प्लानिंग (Future Roadmap)
-
-फिलहाल हमारा फोकस सिर्फ Raw Rendering System (Direct Line) को स्टेबल करने पर है। इसलिए नीचे दिए गए दोनों फीचर्स को कोड में जगह दी गई है, लेकिन उन्हें HOLD पर रखा गया है:
-
-1. World Library (स्टोरी से ऑटोमैटिक डेटा):
-   · स्टेटस: Hold
-   · कैसे काम करेगा: जब हम JSON में "use_world_library": true भेजेंगे, तो सिस्टम अपने आप स्टोरी के हिसाब से सीन जनरेट करेगा। अभी यह फ्लैग भेजने पर सिस्टम उसे इग्नोर करके सीधे Raw डेटा (Direct Line) से रेंडर करेगा।
-2. (video effect) (FFmpeg पर अलग से इफेक्ट्स):
-   · स्टेटस: Hold
-   · कैसे काम करेगा: जब JSON में "use_video_effect": true भेजेंगे, तो वीडियो बनने के बाद उस पर अलग से इफेक्ट्स लगेंगे। अभी के लिए Cairo के अंदर ही जो बेसिक इफेक्ट्स बन रहे हैं, वही काफी हैं। इसलिए इसे होल्ड पर रखा गया है।
+Ab agar aapka JSON kharab hai, ya Cairo/FFmpeg mein koi problem aati hai, toh server crash nahi hoga. Aapko seedha aapke Telegram chat par ek Error Message (❌ CineBox Error: ...) aa jayega, jisse aapko baar-baar server logs check nahi karne padenge.
 
 ---
+
+Step 3: Hold Par Rakhi Gayi Planning (Future Roadmap)
+
+Filhaal hamara focus sirf Raw Rendering System (Direct Line) ko stable karne par hai. Isliye niche diye gaye dono features ko code mein jagah di gayi hai, lekin unhe HOLD par rakha gaya hai:
+
+1. World Library (Story se Automatic Data):
+   · Status: ON HOLD
+   · Kaise kaam karega: Jab hum JSON mein "use_world_library": true bhejenge, toh system apne aap story ke hisaab se scene generate karega. Abhi ye flag bhejne par system use ignore karke seedha Raw data (Direct Line) se render karega.
+2. (video effect) (FFmpeg par alag se Effects):
+   · Status: ON HOLD
+   · Kaise kaam karega: Jab JSON mein "use_video_effect": true bhejenge, toh video banne ke baad us par alag se effects lagenge. Abhi ke liye Cairo ke andar hi jo basic effects ban rahe hain, wahi kaafi hain. Isliye ise Hold par rakha gaya hai.
+
+```
+
+**Next Step:** 
+Ab aap is code ko copy karke apni `.md` file mein save kar lein. Aur phir bina tension ke apne server par naya code test karein! Jab test kar lein, toh mujhe batayein kya result aaya.
