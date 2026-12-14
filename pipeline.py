@@ -1,5 +1,5 @@
 """
-pipeline_v2.py  (on the server, save it as: pipeline.py)
+pipeline_v3.py  (on the server, save it as: pipeline.py)
 
 Render pipeline core (importable, no sys.exit).
 
@@ -16,7 +16,17 @@ Routes (decided by checking.py):
   code_video : user Python code -> frames -> FFmpeg -> mp4 -> Telegram
 
 Errors: every failure is sent to Telegram as plain text
-(step + frame number if known + error). The request body is not sent.
+(step + frame number if known + error + elapsed time). The request body is
+not sent.
+
+v3 change (timing):
+  * Render time = time from the start of run_pipeline until the render is
+    finished (just before the Telegram upload starts). Upload time and
+    server wake-up time are NOT included.
+  * The render time is written in the Telegram caption of every photo/video
+    (plain text), e.g.  "Rendered Scene | render 42.3s | 160 frames | 20 fps | 960x540"
+  * Error messages also show the elapsed time ("Time: 12.3s").
+  * telegram_sender.py needs no change.
 """
 from __future__ import annotations
 
@@ -147,25 +157,29 @@ def run_pipeline(plan: dict[str, Any], route: str = "raw_video") -> bool:
     # ---- Code routes -------------------------------------------------------
     if route in ("code_image", "code_video"):
         if not _is_code_plan(plan):
-            _report(token, chat_id, "setup", f"route {route} needs a 'code' field")
+            _report(token, chat_id, "setup", f"route {route} needs a 'code' field",
+                    t_start=t_start)
             return False
         total = int(meta.get("frames", 1))
         if route == "code_image":
-            return _run_code_image(plan["code"], width, height, total, token, chat_id)
+            return _run_code_image(plan["code"], width, height, total,
+                                   token, chat_id, t_start)
         return _run_code_video(plan["code"], width, height, total, fps,
                                token, chat_id, t_start)
 
     # ---- JSON routes -------------------------------------------------------
     frames = plan.get("frames")
     if not isinstance(frames, list) or not frames:
-        _report(token, chat_id, "setup", f"route {route} needs a frames[] list")
+        _report(token, chat_id, "setup", f"route {route} needs a frames[] list",
+                t_start=t_start)
         return False
 
     try:
         lines_map = {e["line"]: e["text"] for e in plan.get("plan", [])}
     except (TypeError, KeyError) as exc:
         log.error("Bad plan[] entries: %s", exc)
-        _report(token, chat_id, "setup", f"plan[] entries need 'line' and 'text' ({exc!r})")
+        _report(token, chat_id, "setup",
+                f"plan[] entries need 'line' and 'text' ({exc!r})", t_start=t_start)
         return False
 
     world = plan.get("world")
@@ -176,11 +190,12 @@ def run_pipeline(plan: dict[str, Any], route: str = "raw_video") -> bool:
         surface = make_surface(width, height)
     except Exception as exc:
         log.exception("make_surface failed")
-        _report(token, chat_id, "setup (canvas)", _exc_text(exc))
+        _report(token, chat_id, "setup (canvas)", _exc_text(exc), t_start=t_start)
         return False
 
     if route == "raw_image":
-        return _run_image(surface, frames, lines_map, world, token, chat_id)
+        return _run_image(surface, frames, lines_map, world, token, chat_id,
+                          width, height, t_start)
     return _run_video(surface, frames, lines_map, world, token, chat_id,
                       width, height, fps, t_start)
 
@@ -188,7 +203,8 @@ def run_pipeline(plan: dict[str, Any], route: str = "raw_video") -> bool:
 # ---------------------------------------------------------------------------
 # JSON route 1: Image (every frame, max 3 -> Telegram directly)
 # ---------------------------------------------------------------------------
-def _run_image(surface, frames, lines_map, world, token, chat_id) -> bool:
+def _run_image(surface, frames, lines_map, world, token, chat_id,
+               width, height, t_start) -> bool:
     use_frames = frames[:IMAGE_FRAME_LIMIT]
     total = len(use_frames)
     log.info("Mode: Image. Rendering %d frame(s)...", total)
@@ -207,11 +223,12 @@ def _run_image(surface, frames, lines_map, world, token, chat_id) -> bool:
             log.info("Image saved: %s", out_path)
     except Exception as exc:
         log.exception("Image render failed")
-        _report(token, chat_id, "render (image)", _exc_text(exc), current, total)
+        _report(token, chat_id, "render (image)", _exc_text(exc), current, total,
+                t_start=t_start)
         _cleanup(paths)
         return False
 
-    ok = _send_photos(paths, token, chat_id)
+    ok = _send_photos(paths, token, chat_id, t_start, f"{width}x{height}")
     _cleanup(paths)
     return ok
 
@@ -252,16 +269,17 @@ def _run_video(surface, frames, lines_map, world, token, chat_id,
             pass
         _safe_unlink(out_path)
         _report(token, chat_id, stage, _exc_text(exc), current,
-                total if current else None)
+                total if current else None, t_start=t_start)
         return False
 
-    return _deliver_video(out_path, token, chat_id, t_start)
+    return _deliver_video(out_path, token, chat_id, t_start,
+                          total, fps, width, height)
 
 
 # ---------------------------------------------------------------------------
 # Code route 1: Image (user code -> PNG -> Telegram)
 # ---------------------------------------------------------------------------
-def _run_code_image(code, width, height, total, token, chat_id) -> bool:
+def _run_code_image(code, width, height, total, token, chat_id, t_start) -> bool:
     total = min(total, IMAGE_FRAME_LIMIT)
     log.info("Mode: Code Image. Running code for %d frame(s)...", total)
     out_dir = tempfile.mkdtemp(prefix="img_", dir="/tmp")
@@ -270,13 +288,15 @@ def _run_code_image(code, width, height, total, token, chat_id) -> bool:
             paths = run_code_images(code, width, height, total, out_dir)
         except CodeRunError as exc:
             log.error("Code run failed: %s", exc)
-            _report(token, chat_id, "code run (image)", str(exc), exc.frame, total)
+            _report(token, chat_id, "code run (image)", str(exc), exc.frame, total,
+                    t_start=t_start)
             return False
         except Exception as exc:
             log.exception("Code image failed")
-            _report(token, chat_id, "code run (image)", _exc_text(exc))
+            _report(token, chat_id, "code run (image)", _exc_text(exc),
+                    t_start=t_start)
             return False
-        return _send_photos(paths, token, chat_id)
+        return _send_photos(paths, token, chat_id, t_start, f"{width}x{height}")
     finally:
         shutil.rmtree(out_dir, ignore_errors=True)
 
@@ -301,43 +321,67 @@ def _run_code_video(code, width, height, total, fps, token, chat_id, t_start) ->
     except CodeRunError as exc:
         log.error("Code run failed: %s", exc)
         _abort_video(writer, out_path)
-        _report(token, chat_id, "code run (video)", str(exc), exc.frame, total)
+        _report(token, chat_id, "code run (video)", str(exc), exc.frame, total,
+                t_start=t_start)
         return False
     except Exception as exc:
         log.exception("Code video failed")
         _abort_video(writer, out_path)
-        _report(token, chat_id, stage, _exc_text(exc))
+        _report(token, chat_id, stage, _exc_text(exc), t_start=t_start)
         return False
 
-    return _deliver_video(out_path, token, chat_id, t_start)
+    return _deliver_video(out_path, token, chat_id, t_start,
+                          total, fps, width, height)
 
 
 # ---------------------------------------------------------------------------
 # Shared delivery helpers
 # ---------------------------------------------------------------------------
-def _send_photos(paths: list[str], token: str, chat_id: str) -> bool:
+def _caption(label: str, render_sec: float, *parts: str) -> str:
+    """Plain-text caption: 'label | render 12.3s | part | part'."""
+    bits = [label, f"render {render_sec:.1f}s"]
+    bits.extend(p for p in parts if p)
+    return " | ".join(bits)
+
+
+def _send_photos(paths: list[str], token: str, chat_id: str,
+                 t_start: float, size_text: str) -> bool:
+    # Render is finished here; freeze the render time before uploading.
+    render_sec = _elapsed(t_start)
     total = len(paths)
+    log.info("Render complete in %.1fs (%d image(s))", render_sec, total)
     for idx, path in enumerate(paths, start=1):
         try:
-            ok = send_photo(token, chat_id, path,
-                            caption=f"CineBox Preview {idx}/{total}")
+            ok = send_photo(
+                token, chat_id, path,
+                caption=_caption(f"CineBox Preview {idx}/{total}",
+                                 render_sec, size_text),
+            )
             detail = "Telegram upload failed"
         except Exception as exc:
             log.exception("Telegram raised")
             ok = False
             detail = _exc_text(exc)
         if not ok:
-            _report(token, chat_id, "telegram send (image)", detail, idx, total)
+            _report(token, chat_id, "telegram send (image)", detail, idx, total,
+                    t_start=t_start)
             return False
     return True
 
 
-def _deliver_video(out_path: str, token: str, chat_id: str, t_start: float) -> bool:
+def _deliver_video(out_path: str, token: str, chat_id: str, t_start: float,
+                   frames: int, fps: int, width: int, height: int) -> bool:
+    # Render + encode are finished here; freeze the render time before upload.
+    render_sec = _elapsed(t_start)
     log.info("Render complete in %.1fs → %.2f MB",
-             time.monotonic() - t_start,
-             Path(out_path).stat().st_size / (1024 * 1024))
+             render_sec, Path(out_path).stat().st_size / (1024 * 1024))
     try:
-        ok = send_video(token, chat_id, out_path, caption="Rendered Scene")
+        ok = send_video(
+            token, chat_id, out_path,
+            caption=_caption("Rendered Scene", render_sec,
+                             f"{frames} frames", f"{fps} fps",
+                             f"{width}x{height}"),
+        )
         detail = "Telegram upload failed"
     except Exception as exc:
         log.exception("Telegram raised")
@@ -347,10 +391,10 @@ def _deliver_video(out_path: str, token: str, chat_id: str, t_start: float) -> b
     _safe_unlink(out_path)
     if not ok:
         log.error("Telegram delivery failed")
-        _report(token, chat_id, "telegram send (video)", detail)
+        _report(token, chat_id, "telegram send (video)", detail, t_start=t_start)
         return False
 
-    log.info("Pipeline success in %.1fs", time.monotonic() - t_start)
+    log.info("Pipeline success in %.1fs", _elapsed(t_start))
     return True
 
 
@@ -365,17 +409,24 @@ def _abort_video(writer: FFmpegWriter, out_path: str) -> None:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+def _elapsed(t_start: float) -> float:
+    return time.monotonic() - t_start
+
+
 def _exc_text(exc: Exception) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
 def _report(token: str, chat_id: str, step: str, detail: str,
-            frame: int | None = None, total: int | None = None) -> None:
-    """Send a plain-text error to Telegram: step, frame (if known), error."""
+            frame: int | None = None, total: int | None = None,
+            t_start: float | None = None) -> None:
+    """Send a plain-text error to Telegram: step, frame (if known), error, time."""
     lines = [f"Step: {step}"]
     if frame is not None:
         lines.append(f"Frame: {frame}/{total}" if total else f"Frame: {frame}")
     lines.append(f"Error: {detail}")
+    if t_start is not None:
+        lines.append(f"Time: {_elapsed(t_start):.1f}s")
     try:
         send_error_message(token, chat_id, "\n".join(lines))
     except Exception:
