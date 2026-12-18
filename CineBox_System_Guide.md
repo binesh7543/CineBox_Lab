@@ -2,27 +2,27 @@
 
 Ye file batati hai: system kaise kaam karta hai, API/keys kaise jodein, aur kamzor jagah (loose points) kaun si hain.
 (Dec 2026. Cairo + FFmpeg + Telegram, Render par Docker server.)
+Update 18 Dec 2026: Pango text rendering add hui (Hindi/Odia shaping).
 
 ---
 
 ## 1. System ek nazar me
 
-```
+
 Client (curl / Hoppscotch / koi bot)
-        |  POST /render  (JSON body, key ke saath)
-        v
+|  POST /render  (JSON body, key ke saath)
+v
 app.py        -> key check, galat key par rok, key body se hatana, ek baar me ek render
 checking.py   -> mode (image/video), fps (default 15), 3 se zyada frames = video,
-                 JSON mode ya Code mode tay karna, route chunna
+JSON mode ya Code mode tay karna, route chunna
 pipeline.py   -> route ke hisaab se kaam chalana, errors Telegram par bhejna
-   |
-   +-- JSON mode : renderer.py + shapes.py (+ text.py)  -> Cairo se frames
-   +-- Code mode : code_runner.py -> alag process me tumhara Python draw()
-   |
-   +-- image : PNG (max 3)  -> Telegram
-   +-- video : frames -> ffmpeg_writer.py (FFmpeg) -> mp4 -> Telegram
+|
++-- JSON mode : renderer.py + shapes.py (+ text.py)  -> Cairo se frames
++-- Code mode : code_runner.py -> alag process me tumhara Python draw()
+|
++-- image : PNG (max 3)  -> Telegram
++-- video : frames -> ffmpeg_writer.py (FFmpeg) -> mp4 -> Telegram
 telegram_sender.py -> photo / video / error message (retry, token log me nahi)
-```
 
 Routes: `raw_image`, `raw_video` (JSON mode), `code_image`, `code_video` (Code mode).
 
@@ -35,27 +35,26 @@ Routes: `raw_image`, `raw_video` (JSON mode), `code_image`, `code_video` (Code m
 | `pipeline.py` | poora flow, errors Telegram par |
 | `renderer.py` | JSON ki layers frame par draw karna |
 | `shapes.py` | shape ke naam (circle, ellipse, path...) ko Cairo commands me badalna |
-| `text.py` | text ki lines |
+| `text.py` | text ki lines (Pango se, Hindi/Odia shaping) |
 | `code_runner.py` | user ka Python code alag process me chalana |
 | `ffmpeg_writer.py` | frames se mp4 (even width/height zaruri) |
 | `telegram_sender.py` | Telegram par bhejna |
-| `Dockerfile`, `requirements.txt` | server ka environment (Cairo, FFmpeg, pycairo, Flask) |
+| `Dockerfile`, `requirements.txt` | server ka environment (Cairo, Pango, Noto fonts, FFmpeg, pycairo, PyGObject, Flask) |
 
 ## 3. Request ke do tareeke
 
 **JSON mode** (shapes se):
 
-```
+
 {
-  "key": "TUMHARI-KEY",
-  "meta": {"mode": "image", "canvas": {"width": 720, "height": 1280}},
-  "world": {"palette": {"background": "#05070d"}},
-  "frames": [ {"layers": [
-    {"shape": "circle", "x": 0.5, "y": 0.5, "size": 0.2,
-     "fill": {"type": "solid", "color": "#ff0000"}}
-  ]} ]
+"key": "TUMHARI-KEY",
+"meta": {"mode": "image", "canvas": {"width": 720, "height": 1280}},
+"world": {"palette": {"background": "#05070d"}},
+"frames": [ {"layers": [
+{"shape": "circle", "x": 0.5, "y": 0.5, "size": 0.2,
+"fill": {"type": "solid", "color": "#ff0000"}}
+]} ]
 }
-```
 
 - `x`, `y` 0 se 1 ke beech (0.5 = beech). Circle ka radius = `size` x canvas ki chhoti side.
 - Ellipse ka size: chaudai = `size` x width, lambai = `size` x height. Rotation `rotation` me, degrees me.
@@ -63,14 +62,13 @@ Routes: `raw_image`, `raw_video` (JSON mode), `code_image`, `code_video` (Code m
 
 **Code mode** (Python se):
 
-```
+
 {
-  "key": "TUMHARI-KEY",
-  "meta": {"mode": "video", "fps": 15, "frames": 90,
-           "canvas": {"width": 720, "height": 1280}},
-  "code": "def draw(ctx, frame, total, W, H):\n    ctx.arc(W/2, H/2, 100 + frame, 0, 6.283)\n    ctx.fill()"
+"key": "TUMHARI-KEY",
+"meta": {"mode": "video", "fps": 15, "frames": 90,
+"canvas": {"width": 720, "height": 1280}},
+"code": "def draw(ctx, frame, total, W, H):\n    ctx.arc(W/2, H/2, 100 + frame, 0, 6.283)\n    ctx.fill()"
 }
-```
 
 - `draw` har frame par chalta hai: `frame` 0 se `total-1`.
 - Background kaala, source rang safed milta hai. `cairo`, `math`, `random` pehle se import hain.
@@ -88,19 +86,17 @@ Routes: `raw_image`, `raw_video` (JSON mode), `code_image`, `code_video` (Code m
 
 **Key banao (lambi, random, 32+ akshar).** Termux me:
 
-```
+
 python -c "import secrets; print(secrets.token_urlsafe(32))"
-```
 
 **Render par lagao:** Dashboard -> apni service -> Environment -> Add Environment Variable.
 
 - Name: `RENDER_KEYS`
 - Value (ek JSON list, har insaan/system ki ek entry):
 
-```
+
 [{"name":"lkj","key":"YAHAN-LAMBI-KEY","allow":["json","code"]},
- {"name":"dost","key":"DUSRI-LAMBI-KEY","allow":["json"]}]
-```
+{"name":"dost","key":"DUSRI-LAMBI-KEY","allow":["json"]}]
 
 - `allow`: `"json"` = sirf shapes wala mode. `"code"` = Python code mode bhi.
 - Naya system/insaan jodna = list me ek aur entry. Kisi ko hatana = uski entry hatao. Key leak ho to sirf wahi entry badlo.
@@ -115,11 +111,10 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"
 
 **Test (curl):**
 
-```
-curl -X POST https://cinebox-lab.onrender.com/render \
-  -H "Content-Type: application/json" \
-  -d @t.json
-```
+
+curl -X POST https://cinebox-lab.onrender.com/render 
+-H "Content-Type: application/json" 
+-d @t.json
 
 (`t.json` me `"key"` field rakho.)
 
@@ -149,7 +144,7 @@ curl -X POST https://cinebox-lab.onrender.com/render \
 15. **`shapes.py` me nahi hai:** line, outline (stroke), curve wali path, nokdaar petal. Abhi hai: rect, rounded_rect, circle, gradient_circle, ellipse, triangle, path (seedhi lines).
 16. **Radial gradient sirf beech se** shuru hota hai (roshni ek taraf se aane wala effect nahi).
 17. **JSON field ke naam sakht hain:** `size` (rx/ry nahi), `rotation` degrees me (angle/radians nahi), `fill.color` (color nahi). Galat naam ignore hote hain.
-18. **Hindi/Odia text:** container me sirf DejaVu font hai. Devanagari/Odia ke liye alag font jodna padega, nahi to dabbe dikhte hain.
+18. **Hindi/Odia text:** Pango + Noto fonts (Devanagari, Odia) jud chuke hain (18 Dec 2026). Ab dabbe nahi dikhne chahiye. Naya font chahiye to Dockerfile me jodo aur text.py ki FONT_FAMILY list me naam daalo. `code_runner` ke user code me `ctx.show_text` Pango se alag rahega (sirf plan-line text Pango se aata hai).
 19. **numpy** installed nahi hai (realistic noise wale code ke liye `requirements.txt` me jodna padega).
 20. **World library aur video effect hold par hain** (abhi kaam nahi).
 
@@ -164,7 +159,7 @@ curl -X POST https://cinebox-lab.onrender.com/render \
 2. Child process ka **process group** banakar kill karna + process ki limit.
 3. JSON mode me unknown shape par error (Telegram me).
 4. `shapes.py`: `line`, `stroke`, curve wali path.
-5. Hindi/Odia font aur numpy, jab zarurat pade.
+5. numpy, jab zarurat pade. (Hindi/Odia font ho chuka.)
 6. Queue ya "busy" ka behtar jawab.
 
 ## 7. Test list (ek-ek karke)
@@ -178,3 +173,7 @@ curl -X POST https://cinebox-lab.onrender.com/render \
 7. Code me galti (jaise `NameError`) -> Telegram me step, frame, line.
 8. Infinite loop wala code -> 240 sec par timeout error.
 9. Moon ko code me badalkar chalana.
+
+## Change log
+- 18 Dec 2026: text.py Pango par shift. Dockerfile me Pango + Noto fonts, requirements.txt me PyGObject==3.50.0.
+
