@@ -1,35 +1,43 @@
 """
 text.py — Bottom-centered wrapped text rendering for active plan lines.
+Uses Pango (PangoCairo) so Hindi (Devanagari) and Odia text shapes correctly.
 
 Style (hardcoded defaults, since JSON doesn't carry text styling):
-  font  : DejaVu Sans (Bold)
-  size  : int(canvas_width * 0.05)   → ~36 px @ 720 w
+  font  : Noto Sans Devanagari / Noto Sans Oriya / DejaVu Sans (Bold)
+          (Pango picks the right face per glyph from the family list)
+  size  : int(canvas_width * 0.05)   -> ~36 px @ 720 w
   color : white (#FFFFFF)
   pos   : horizontal center, block bottom at 88% of canvas height
-  wrap  : max width = 85% of canvas width
+  wrap  : max width = 85% of canvas width (Pango word wrap, char fallback)
   alpha : passed in (crossfade between entry/transition beats)
 
 A soft shadow is drawn underneath so text stays legible on both
 light (kiran sunburst) and dark (andhera) backgrounds.
+
+Public API is unchanged: draw_active_text(ctx, text, canvas_w, canvas_h, alpha)
 """
 
 from __future__ import annotations
 
 import logging
-import textwrap
 from typing import Optional
 
-import cairo
+import cairo  # must be imported before PangoCairo (foreign struct support)
+import gi
+
+gi.require_version("Pango", "1.0")
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import Pango, PangoCairo  # noqa: E402
 
 log = logging.getLogger("text")
 
 # ---- Style constants -------------------------------------------------------
-FONT_FAMILY = "DejaVu Sans"
-FONT_WEIGHT = cairo.FONT_WEIGHT_BOLD
+# Comma list = fallback order. Latin text falls to DejaVu Sans.
+FONT_FAMILY = "Noto Sans Devanagari, Noto Sans Oriya, DejaVu Sans"
 FONT_SIZE_RATIO = 0.05          # font_px = W * this
 WRAP_WIDTH_RATIO = 0.85         # max text block width = W * this
-BLOCK_BOTTOM_RATIO = 0.88       # text baseline of last line ≈ H * this
-LINE_SPACING_RATIO = 1.30       # line_h = font_size * this
+BLOCK_BOTTOM_RATIO = 0.88       # bottom edge of text block ~ H * this
+LINE_SPACING_RATIO = 1.10       # Pango proportional line spacing (1.0 = natural)
 TEXT_COLOR = (1.0, 1.0, 1.0)    # white
 SHADOW_COLOR = (0.0, 0.0, 0.0)  # black
 SHADOW_ALPHA_MULT = 0.55
@@ -49,96 +57,43 @@ def draw_active_text(
     """Draw wrapped, centered text with the given opacity (0..1)."""
     if not text or alpha <= 0.01:
         return
+    text = " ".join(text.split())  # collapse whitespace/newlines like before
+    if not text:
+        return
     alpha = max(0.0, min(1.0, alpha))
 
     font_size = max(12, int(canvas_w * FONT_SIZE_RATIO))
     max_w = canvas_w * WRAP_WIDTH_RATIO
 
-    # Set the toy font once — used for both wrap measurement & final draw
-    ctx.select_font_face(FONT_FAMILY, cairo.FONT_SLANT_NORMAL, FONT_WEIGHT)
-    ctx.set_font_size(font_size)
+    layout = PangoCairo.create_layout(ctx)
+    desc = Pango.FontDescription()
+    desc.set_family(FONT_FAMILY)
+    desc.set_weight(Pango.Weight.BOLD)
+    desc.set_absolute_size(font_size * Pango.SCALE)  # size in pixels
+    layout.set_font_description(desc)
+    layout.set_width(int(max_w * Pango.SCALE))
+    layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+    layout.set_alignment(Pango.Alignment.CENTER)
+    layout.set_line_spacing(LINE_SPACING_RATIO)
+    layout.set_text(text, -1)
 
-    lines = _wrap_to_width(ctx, text, max_w)
-    if not lines:
-        return
+    _, block_h = layout.get_pixel_size()
+    x0 = (canvas_w - max_w) / 2.0                 # layout box left edge
+    y0 = canvas_h * BLOCK_BOTTOM_RATIO - block_h  # block top edge
 
-    line_h = font_size * LINE_SPACING_RATIO
-    block_h = line_h * len(lines)
-    block_bottom_y = canvas_h * BLOCK_BOTTOM_RATIO
-    first_baseline_y = block_bottom_y - block_h + font_size  # approx baseline of line 1
-
-    for i, line in enumerate(lines):
-        ext = ctx.text_extents(line)
-        # horizontal center: (W - advance) / 2 - x_bearing
-        x = (canvas_w - ext.width) / 2.0 - ext.x_bearing
-        y = first_baseline_y + i * line_h
-
+    ctx.save()
+    try:
         # shadow
         ctx.set_source_rgba(*SHADOW_COLOR, alpha * SHADOW_ALPHA_MULT)
-        ctx.move_to(x + SHADOW_OFFSET_PX, y + SHADOW_OFFSET_PX)
-        ctx.show_text(line)
+        ctx.move_to(x0 + SHADOW_OFFSET_PX, y0 + SHADOW_OFFSET_PX)
+        PangoCairo.show_layout(ctx, layout)
 
         # main text
         ctx.set_source_rgba(*TEXT_COLOR, alpha)
-        ctx.move_to(x, y)
-        ctx.show_text(line)
-
-
-# ---------------------------------------------------------------------------
-# Internals
-# ---------------------------------------------------------------------------
-def _wrap_to_width(
-    ctx: cairo.Context,
-    text: str,
-    max_w: float,
-) -> list[str]:
-    """
-    Greedy word-wrap based on real glyph advances (not char count).
-    Falls back to char-break for single over-long words.
-    """
-    words = text.split()
-    if not words:
-        return []
-
-    lines: list[str] = []
-    current = words[0]
-    if ctx.text_extents(current).width > max_w:
-        # single very long word — hard-break by chars
-        lines.extend(_hard_wrap(ctx, current, max_w))
-        current = ""
-
-    for word in words[1:]:
-        candidate = (current + " " + word).strip() if current else word
-        if ctx.text_extents(candidate).width <= max_w:
-            current = candidate
-        else:
-            if current:
-                lines.append(current)
-            if ctx.text_extents(word).width > max_w:
-                parts = _hard_wrap(ctx, word, max_w)
-                lines.extend(parts[:-1])
-                current = parts[-1]
-            else:
-                current = word
-
-    if current:
-        lines.append(current)
-    return lines
-
-
-def _hard_wrap(ctx: cairo.Context, word: str, max_w: float) -> list[str]:
-    parts: list[str] = []
-    buf = ""
-    for ch in word:
-        cand = buf + ch
-        if ctx.text_extents(cand).width <= max_w or not buf:
-            buf = cand
-        else:
-            parts.append(buf)
-            buf = ch
-    if buf:
-        parts.append(buf)
-    return parts
+        ctx.move_to(x0, y0)
+        PangoCairo.show_layout(ctx, layout)
+    finally:
+        ctx.restore()
 
 
 # Optional: programmatic wrap tuning (future-proof hook, unused now)
